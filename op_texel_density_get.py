@@ -40,6 +40,8 @@ class op(bpy.types.Operator):
 		area_pairs = utilities_uv.multi_object_loop(get_texel_density, self, context, edit_mode, getmode, need_results = True)
 
 		for area_pair in area_pairs:
+			if not area_pair:
+				continue
 			sum_area_uv += area_pair[0]
 			sum_area_vt += area_pair[1]
 
@@ -64,10 +66,7 @@ def get_texel_density(self, context, edit_mode, getmode):
 	uv_layers = bm.loops.layers.uv.verify()
 
 	if edit_mode:
-		if is_sync:
-			object_faces = [face for face in bm.faces if face.select]
-		else:
-			object_faces = utilities_uv.get_selected_uv_faces(bm, uv_layers)
+		object_faces = utilities_uv.get_selected_uv_faces(bm, uv_layers)
 	else:
 		object_faces = bm.faces
 

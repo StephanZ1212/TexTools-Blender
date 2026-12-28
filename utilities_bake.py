@@ -16,15 +16,14 @@ keywords_float = ['floater', 'float']
 
 split_chars = [' ', '_', '.', '-']
 
-if settings.bversion >= 4.3:
-	chs = {'ech':27, 'rch':2, 'trch':2, 'ssch':8, 'scch':0, 'mch':1, 'sch':13, 'stch':14, 'ach':15, 'arch':16, 'shch':24, 'shtch':26, 'cch':19, 'crch':20, 'esch':28, 'alch':4}
-elif settings.bversion >= 4.0:
-	chs = {'ech':26, 'rch':2, 'trch':2, 'ssch':7, 'scch':0, 'mch':1, 'sch':12, 'stch':13, 'ach':14, 'arch':15, 'shch':23, 'shtch':25, 'cch':18, 'crch':19, 'esch':27, 'alch':4}
-else:
-	sh = 0		# shift of channels, depends on the Blender version
-	if settings.bversion >= 3.0:
-		sh = 2
-	chs = {'ech':17+sh, 'rch':7+sh, 'ssch':1, 'scch':3, 'mch':4+sh, 'sch':5+sh, 'stch':0, 'shtch':0, 'ach':8+sh, 'arch':9+sh, 'shch':10+sh, 'cch':12+sh, 'crch':13+sh, 'trch':16+sh, 'esch':18+sh, 'alch':19+sh}
+# Principled BSDF input names, indices change between Blender versions
+chs = {
+	'ech': 'Emission Color', 'rch': 'Roughness', 'trch': 'Roughness', 'ssch': 'Subsurface Weight',
+	'scch': 'Base Color', 'mch': 'Metallic', 'sch': 'Specular IOR Level', 'stch': 'Specular Tint',
+	'ach': 'Anisotropic', 'arch': 'Anisotropic Rotation', 'shch': 'Sheen Weight', 'shtch': 'Sheen Tint',
+	'cch': 'Coat Weight', 'crch': 'Coat Roughness', 'esch': 'Emission Strength', 'alch': 'Alpha',
+	'tch': 'Transmission Weight',
+}
 
 allMaterials = []
 allMaterialsNames = []
@@ -87,6 +86,11 @@ def store_bake_settings():
 		settings.use_progressive_refine = cycles.use_progressive_refine
 	if settings.bversion >= 3:
 		settings.use_denoising = cycles.use_denoising
+	settings.bake_pass_settings = {
+		key: getattr(render.bake, key)
+		for key in ('margin', 'use_pass_direct', 'use_pass_indirect', 'use_pass_color',
+					'normal_r', 'normal_g', 'normal_b')
+	}
 
 	# Disable Objects that are meant to be hidden
 	sets = settings.sets
@@ -134,6 +138,8 @@ def restore_bake_settings():
 		cycles.use_progressive_refine = settings.use_progressive_refine
 	if settings.bversion >= 3:
 		cycles.use_denoising = settings.use_denoising
+	for key, value in settings.bake_pass_settings.items():
+		setattr(render.bake, key, value)
 
 	# Restore Objects that were hidden for baking
 	for obj in settings.bake_objects_hide_render:
@@ -355,151 +361,98 @@ class BakeSet:
 
 
 
-def assign_vertex_color(obj):
-	if len(obj.data.vertex_colors) > 0 :
-		vclsNames = [vcl.name for vcl in obj.data.vertex_colors]
-		if 'TexTools_temp' in vclsNames:
-			obj.data.vertex_colors['TexTools_temp'].active = True
-			obj.data.vertex_colors['TexTools_temp'].active_render = True
-		else:
-			obj.data.vertex_colors.new(name='TexTools_temp')
-			obj.data.vertex_colors['TexTools_temp'].active = True
-			obj.data.vertex_colors['TexTools_temp'].active_render = True
-	else:
-		obj.data.vertex_colors.new(name='TexTools_temp')
-		obj.data.vertex_colors['TexTools_temp'].active = True
-		obj.data.vertex_colors['TexTools_temp'].active_render = True
+def assign_vertex_color(obj, name='TexTools_temp'):
+	"""Make sure the color attribute used for baking exists and is the active one"""
+	attributes = obj.data.color_attributes
+	if name in attributes:
+		if attributes[name].domain != 'CORNER' or attributes[name].data_type != 'BYTE_COLOR':
+			attributes.remove(attributes[name])
+	if name not in attributes:
+		attributes.new(name=name, type='BYTE_COLOR', domain='CORNER')
+	index = attributes.find(name)
+	attributes.active_color_index = index
+	attributes.render_color_index = index
 
+
+def set_face_colors(obj, face_colors, name='TexTools_temp'):
+	"""Write one color per polygon (display space values) into a color attribute, Object Mode only"""
+	assign_vertex_color(obj, name)
+	mesh = obj.data
+	values = [0.0] * (len(mesh.loops) * 4)
+	for polygon, color in zip(mesh.polygons, face_colors):
+		rgba = utilities_color.safe_color(tuple(color))
+		for i in polygon.loop_indices:
+			values[i * 4:i * 4 + 4] = rgba
+	mesh.color_attributes[name].data.foreach_set('color_srgb', values)
+	mesh.update()
 
 
 def setup_vertex_color_selection(obj):
-	context_override = utilities_ui.GetContextView3D()
-	if not context_override:
-		print("This bake mode requires an available View3D view.")
-		return
-
-	bpy.ops.object.select_all(action='DESELECT')
-	obj.select_set(True)
-	bpy.context.view_layer.objects.active = obj
-	
-	bpy.ops.object.mode_set(mode='VERTEX_PAINT')
-
-	bpy.context.tool_settings.vertex_paint.brush.color = (0, 0, 0)
-	bpy.context.object.data.use_paint_mask = False
-	with bpy.context.temp_override(**context_override):
-		bpy.ops.paint.vertex_color_set()
-
-	bpy.context.tool_settings.vertex_paint.brush.color = (1, 1, 1)
-	bpy.context.object.data.use_paint_mask = True
-	with bpy.context.temp_override(**context_override):
-		bpy.ops.paint.vertex_color_set()
-	bpy.context.object.data.use_paint_mask = False
-
-	bpy.ops.object.mode_set(mode='OBJECT')
-
+	set_face_colors(obj, [(1, 1, 1) if p.select else (0, 0, 0) for p in obj.data.polygons])
 
 
 def setup_vertex_color_dirty(obj):
 	bpy.ops.object.select_all(action='DESELECT')
 	obj.select_set(True)
 	bpy.context.view_layer.objects.active = obj
-	bpy.ops.object.mode_set(mode='EDIT')
 
-	# Fill white then, 
-	bm = bmesh.from_edit_mesh(obj.data)
-	colorLayer = bm.loops.layers.color['TexTools_temp']
-
-	color = utilities_color.safe_color((1, 1, 1))
-
-	for face in bm.faces:
-		for loop in face.loops:
-				loop[colorLayer] = color
-
-	obj.data.update()
-	bpy.ops.object.mode_set(mode='OBJECT')
+	# Fill white, then apply the Dirty Colors filter
+	set_face_colors(obj, [(1, 1, 1)] * len(obj.data.polygons))
+	bpy.ops.object.mode_set(mode='VERTEX_PAINT')
+	paint_mask = obj.data.use_paint_mask, obj.data.use_paint_mask_vertex
+	obj.data.use_paint_mask = False
+	obj.data.use_paint_mask_vertex = False
 	bpy.ops.paint.vertex_color_dirt(dirt_angle=pi/2)
 	bpy.ops.paint.vertex_color_dirt()
-
+	obj.data.use_paint_mask, obj.data.use_paint_mask_vertex = paint_mask
+	bpy.ops.object.mode_set(mode='OBJECT')
 
 
 def setup_vertex_color_id_material(obj, previous_materials):
-	context_override = utilities_ui.GetContextView3D()
-	if not context_override:
-		print("This bake mode requires an available View3D view.")
-		return
-
-	bpy.ops.object.select_all(action='DESELECT')
-	obj.select_set(True)
-	bpy.context.view_layer.objects.active = obj
-	bpy.ops.object.mode_set(mode='EDIT')
-	
-	bpy.ops.mesh.select_mode(use_extend=False, use_expand=False, type='FACE')
-
-	# bm = bmesh.from_edit_mesh(obj.data)
-	# colorLayer = bm.loops.layers.color.active
-
+	colors = {}
 	for i, mtlname in enumerate(previous_materials[obj]):
 		if mtlname is not None:
-			# Select related faces
-			bpy.ops.object.mode_set(mode='EDIT')
-			bpy.ops.mesh.select_all(action='DESELECT')
+			index = allMaterials.index(bpy.data.materials[mtlname])
+			colors[i] = utilities_color.get_color_id(index, 256, jitter=True)
+	set_face_colors(obj, [colors.get(p.material_index, (0, 0, 0)) for p in obj.data.polygons])
 
-			bm = bmesh.from_edit_mesh(bpy.context.active_object.data)
-			for face in bm.faces:
-				if face.material_index == i:
-					face.select = True
-			
-			color = utilities_color.get_color_id(allMaterials.index(bpy.data.materials[mtlname]), 256, jitter=True)
 
-			bpy.ops.object.mode_set(mode='VERTEX_PAINT')
-			bpy.context.tool_settings.vertex_paint.brush.color = color
-			bpy.context.object.data.use_paint_mask = True
-			with bpy.context.temp_override(**context_override):
-				bpy.ops.paint.vertex_color_set()
-
-	obj.data.update()
-	bpy.ops.object.mode_set(mode='OBJECT')
-
+def get_mesh_elements(mesh):
+	"""Polygon indices grouped by connected mesh element"""
+	bm = bmesh.new()
+	bm.from_mesh(mesh)
+	bm.faces.ensure_lookup_table()
+	visited = set()
+	groups = []
+	for seed in bm.faces:
+		if seed.index in visited:
+			continue
+		visited.add(seed.index)
+		group = [seed.index]
+		stack = [seed]
+		while stack:
+			for edge in stack.pop().edges:
+				for face in edge.link_faces:
+					if face.index not in visited:
+						visited.add(face.index)
+						group.append(face.index)
+						stack.append(face)
+		groups.append(group)
+	bm.free()
+	return groups
 
 
 def setup_vertex_color_id_element(obj):
-	bpy.ops.object.select_all(action='DESELECT')
-	obj.select_set(True)
-	bpy.context.view_layer.objects.active = obj
-	bpy.ops.object.mode_set(mode='EDIT')
-	bpy.ops.mesh.select_mode(use_extend=False, use_expand=False, type='FACE')
-
-	bm = bmesh.from_edit_mesh(obj.data)
-	colorLayer = bm.loops.layers.color['TexTools_temp']
-	# Collect elements
-	processed = set([])
-	groups = []
-	for face in bm.faces:
-
-		if face not in processed:
-			bpy.ops.mesh.select_all(action='DESELECT')
-			face.select = True
-			bpy.ops.mesh.select_linked(delimit={'NORMAL'})
-			linked = [face for face in bm.faces if face.select]
-
-			for link in linked:
-				processed.add(link)
-			groups.append(linked)
-
 	global elementsCount
 
-	# Color each group
-	for i in range(0, len(groups)):
+	groups = get_mesh_elements(obj.data)
+	colors = [(0, 0, 0)] * len(obj.data.polygons)
+	for i, group in enumerate(groups):
 		color = utilities_color.get_color_id(elementsCount + i, 256, jitter=True)
-		color = utilities_color.safe_color( color )
-		for face in groups[i]:
-			for loop in face.loops:
-				loop[colorLayer] = color
-
+		for index in group:
+			colors[index] = color
 	elementsCount += len(groups)
-
-	obj.data.update()
-	bpy.ops.object.mode_set(mode='OBJECT')
+	set_face_colors(obj, colors)
 
 
 def get_image_material(image):
@@ -514,7 +467,7 @@ def get_image_material(image):
 		material = bpy.data.materials.new(image.name)
 
 	# Cycles Material
-	if bpy.context.scene.render.engine in ('CYCLES', 'BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT'):
+	if bpy.context.scene.render.engine in ('CYCLES', 'BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT', 'BLENDER_WORKBENCH'):
 		material.use_nodes = True
 
 		# Image Node
@@ -532,6 +485,9 @@ def get_image_material(image):
 		for n in material.node_tree.nodes:
 			if n.bl_idname == "ShaderNodeBsdfPrincipled":
 				bsdf_node = n
+
+		if bsdf_node is None:
+			return material
 
 		if "_normal_" in image.name:
 			# Add Normal Map Nodes
@@ -551,10 +507,7 @@ def get_image_material(image):
 			material.node_tree.links.new(node_image.outputs[0], node_normal_map.inputs[1])
 
 			# normal_map to diffuse_bsdf link
-			if settings.bversion < 2.91:
-				material.node_tree.links.new(node_normal_map.outputs[0], bsdf_node.inputs[19])
-			else:
-				material.node_tree.links.new(node_normal_map.outputs[0], bsdf_node.inputs[20])
+			material.node_tree.links.new(node_normal_map.outputs[0], bsdf_node.inputs['Normal'])
 
 			node_normal_map.location = bsdf_node.location - Vector((200, 0))
 			node_image.location = node_normal_map.location - Vector((200, 0))
@@ -564,6 +517,33 @@ def get_image_material(image):
 			# dump(node_image.color_mapping.bl_rna.property_tags)
 			
 			# image node to diffuse node link
-			material.node_tree.links.new(node_image.outputs[0], bsdf_node.inputs[0])
+			material.node_tree.links.new(node_image.outputs[0], bsdf_node.inputs['Base Color'])
 
 		return material
+
+
+# Copies of node groups made while tuning materials, removed after the bake
+temp_node_groups = []
+
+
+def find_bsdf(material, editable=False):
+	"""Returns (node tree, Principled BSDF node), looking one level into node groups.
+	With editable=True a node group holding the BSDF is made single-user first."""
+	if not material.node_tree:
+		return None, None
+	tree = material.node_tree
+	found = (None, None)
+	for node in tree.nodes:
+		if node.bl_idname == "ShaderNodeBsdfPrincipled":
+			found = (tree, node)
+		elif node.bl_idname == "ShaderNodeGroup" and node.node_tree:
+			for inner in node.node_tree.nodes:
+				if inner.bl_idname == "ShaderNodeBsdfPrincipled":
+					if editable and node.node_tree not in temp_node_groups:
+						name = inner.name
+						node.node_tree = node.node_tree.copy()
+						temp_node_groups.append(node.node_tree)
+						inner = node.node_tree.nodes[name]
+					found = (node.node_tree, inner)
+					break
+	return found

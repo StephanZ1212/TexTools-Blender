@@ -49,9 +49,9 @@ def clear_colors(self, context):
 		bpy.ops.object.mode_set(mode=previous_mode)
 
 	else:	#mode == VERTEXCOLORS
-		vclsNames = [vcl.name for vcl in obj.data.vertex_colors]
+		vclsNames = [vcl.name for vcl in obj.data.color_attributes]
 		if 'TexTools_colorID' in vclsNames :
-			obj.data.vertex_colors.remove(obj.data.vertex_colors['TexTools_colorID'])
+			obj.data.color_attributes.remove(obj.data.color_attributes['TexTools_colorID'])
 
 	# Show Material or Data Tab
 	utilities_color.update_properties_tab()

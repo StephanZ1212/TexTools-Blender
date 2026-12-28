@@ -97,8 +97,7 @@ def swap(self, context, island_stats_source):
 		bpy.ops.uv.select_all(action='DESELECT')
 		for island in islands_equal:
 			for face in island:
-				for loop in face.loops:
-					utilities_uv.set_loop_selection(loop, uv_layers, True)
+				utilities_uv.set_face_selection(face, True)
 
 
 	if sync:

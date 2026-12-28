@@ -9,6 +9,16 @@ All credit for TexTools’ design, features, and workflow belongs to the origina
 authors and contributors. If the upstream project becomes active again, I’d be
 happy to contribute changes back or retire this fork in favor of the original.
 
+## Changelog ##
+
+### 1.7.0 ###
+Requires Blender 5.2 or newer (tested on 5.2.6 LTS, Windows).
+
+* UV tools use the Blender 5.x UV selection system and work with UV Sync Selection on or off.
+* Baking: ported to the 5.2 shader and compositing APIs; fixed black UV bakes and Coat/Sheen leaking into channel bakes.
+* New **DN** (denoise) option in the Baking panel: Off, OpenImageDenoise or OptiX.
+* Fixed Save Texture, Relax, Zero selection, Rectify, Mesh UV tools, Color ID and Checker Map problems.
+
 # TexTools for Blender #
 
 TexTools is a free addon for Blender with a set of professional UV and Texture tools. Fully compatible with Blender 3.2 and later, most features should work for Blender versions as old as 2.8, including: UV Layout tools (Align, Rectify, Sort, Randomize...), multiple out-of-the-box Texture Baking modes, Texel Density tools, smart UV Selection operators, Color ID tools and some UV related Mesh creation utilities.

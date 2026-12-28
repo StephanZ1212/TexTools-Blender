@@ -48,6 +48,7 @@ class op(bpy.types.Operator):
         if added_temp and service_mod_name in obj.modifiers:
             obj.modifiers.remove(obj.modifiers[service_mod_name])
 
+        context.scene.texToolsSettings.meshtexture_wrap = 1
         return {'FINISHED'}
 
 
@@ -158,7 +159,8 @@ def create_uv_mesh(self, context, obj, sk_create=True, bool_scale=True, delete_u
         if length_uv > 0:
             scale = length_view / length_uv
 
-    bm.free()
+    # The BMesh gets rebuilt below, remember the faces by index
+    island_indices = [[face.index for face in faces] for faces in faces_by_island]
 
     bpy.ops.mesh.edge_split(type='EDGE')
     bpy.ops.object.mode_set(mode='OBJECT')
@@ -173,7 +175,9 @@ def create_uv_mesh(self, context, obj, sk_create=True, bool_scale=True, delete_u
     bpy.ops.object.mode_set(mode='EDIT')
 
     bm = bmesh.from_edit_mesh(mesh_obj.data)
+    bm.faces.ensure_lookup_table()
     uv_layers = bm.loops.layers.uv.verify()
+    faces_by_island = [{bm.faces[i] for i in indices} for indices in island_indices]
 
     visited_verts = set()
     for face in bm.faces:

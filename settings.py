@@ -2,11 +2,13 @@ import bpy
 import re
 
 bversion_string = bpy.app.version_string
-bversion_reg = re.match("^(\d\.\d?\d)", bversion_string)
+bversion_reg = re.match(r"^(\d\.\d?\d)", bversion_string)
 bversion = float(bversion_reg.group(0))
 
 selection_uv_mode = ''
-selection_uv_loops = set()
+selection_uv_loops = []
+selection_uv_faces = []
+selection_uv_valid = False
 selection_uv_pivot = ''
 selection_uv_pivot_pos = (0,0)
 
@@ -24,6 +26,7 @@ bake_cycles_samples = 1
 bake_target_mode = ''
 use_progressive_refine = False
 use_denoising = False
+bake_pass_settings = {}
 bake_objects_hide_render = []
 sets = []
 

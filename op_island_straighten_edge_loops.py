@@ -2,6 +2,7 @@ import bpy
 import bmesh
 from .services.rectify_service import align_uv_rectify
 from .services.straight_service import align_uv_straight_edge
+from . import utilities_uv
 
 
 class op(bpy.types.Operator):
@@ -18,6 +19,10 @@ class op(bpy.types.Operator):
                 context.active_object.data.uv_layers)
 
     def execute(self, context):
+        with utilities_uv.uv_unsynced():
+            return self.straighten(context)
+
+    def straighten(self, context):
         obj = context.active_object
         me = obj.data
         bm = bmesh.from_edit_mesh(me)
@@ -28,7 +33,7 @@ class op(bpy.types.Operator):
             return {"CANCELLED"}
 
         # Check for face selection
-        selected_faces = [f for f in bm.faces if f.select]
+        selected_faces = [f for f in bm.faces if utilities_uv.is_face_selected(f, bm)]
 
         if selected_faces:
             # Use Rectify logic

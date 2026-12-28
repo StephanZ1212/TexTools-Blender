@@ -72,7 +72,8 @@ def assign_checker_map():
 
 	bpy.ops.object.modifier_move_to_index(modifier='TT-checker-override', index=len(obj.modifiers)-1)
 	if 'TT_CM_Scale' not in obj:
-		obj.TT_CM_Scale = 1
+		obj['TT_CM_Scale'] = 1.0
+		obj.id_properties_ui('TT_CM_Scale').update(min=0.0001, max=1000.0, description="Checker Map scale")
 
 
 

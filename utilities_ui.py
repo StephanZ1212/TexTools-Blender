@@ -112,7 +112,7 @@ def set_bake_color_space_int(bake_mode):
     elif color_space == 'ASTANDARD':
         return 2
     elif color_space in ('PBR', 'APBR'):
-        if (op_bake.modes[bake_mode].material != "") or (
+        if (op_bake.modes[bake_mode].material != "" and bake_mode != 'uv') or (
                 bake_mode == 'transmission' and not prefs().bool_clean_transmission) or \
                 bake_mode in {'diffuse', 'base_color', 'sss_color', 'emission', 'environment', 'combined'}:
             return 0 if color_space == 'PBR' else 2

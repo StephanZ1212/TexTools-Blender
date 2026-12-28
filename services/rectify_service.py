@@ -5,6 +5,8 @@ import bpy
 from bmesh.types import BMesh
 from bpy.types import Object
 
+from .. import utilities_uv
+
 
 def align_uv_rectify(obj: Object, bm: BMesh, uv_layer_name: str, keep_bounds: bool = False):
     """
@@ -19,7 +21,7 @@ def align_uv_rectify(obj: Object, bm: BMesh, uv_layer_name: str, keep_bounds: bo
         print(f"Error: UV layer '{uv_layer_name}' not found.")
         return False
 
-    all_selected = [f for f in bm.faces if f.select]
+    all_selected = [f for f in bm.faces if utilities_uv.is_face_selected(f, bm)]
     target_faces = [f for f in all_selected if len(f.verts) == 4]
 
     if not target_faces:
@@ -47,7 +49,8 @@ def align_uv_rectify(obj: Object, bm: BMesh, uv_layer_name: str, keep_bounds: bo
 
     returned_bmesh: BMesh = bmesh.from_edit_mesh(mesh_data)
     uv_layer = returned_bmesh.loops.layers.uv.get(uv_layer_name)
-    selected_faces = [f for f in returned_bmesh.faces if f.select and len(f.verts) == 4]
+    selected_faces = [f for f in returned_bmesh.faces
+                      if utilities_uv.is_face_selected(f, returned_bmesh) and len(f.verts) == 4]
 
     if not selected_faces:
         return True

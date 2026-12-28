@@ -32,6 +32,10 @@ def select_texture(self, context):
 		if mode in self.name:
 			found_modes.append(mode)
 	
+	if not found_modes:
+		# Not a baked image, only show it
+		set_background(self.name)
+		return
 	mode = max(found_modes, key=len)
 	print("Found mode: "+mode)
 
@@ -44,9 +48,12 @@ def select_texture(self, context):
 			bpy.context.scene.TT_bake_mode = key
 			break
 	
-	# Set background image
-	if self.name in bpy.data.images:
-		image = bpy.data.images[self.name]
+	set_background(self.name)
+
+
+def set_background(name):
+	if name in bpy.data.images:
+		image = bpy.data.images[name]
 		for area in bpy.context.screen.areas:
 			if area.ui_type == 'UV':
 				area.spaces[0].image = image

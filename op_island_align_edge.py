@@ -18,14 +18,18 @@ class op(bpy.types.Operator):
 			return False
 		if bpy.context.active_object.mode != 'EDIT':
 			return False
-		if bpy.context.scene.tool_settings.use_uv_select_sync:
-			return False
-		if bpy.context.scene.tool_settings.uv_select_mode not in ('EDGE', 'VERTEX'):
+		tool_settings = bpy.context.scene.tool_settings
+		if tool_settings.use_uv_select_sync:
+			# Face mode can't describe a single edge
+			if not any(tool_settings.mesh_select_mode[:2]):
+				return False
+		elif tool_settings.uv_select_mode not in ('EDGE', 'VERTEX'):
 			return False
 		return True
 
 	def execute(self, context):
-		return main(self, context)
+		with utilities_uv.uv_unsynced():
+			return main(self, context)
 
 def main(self, context):
 	counter = 0

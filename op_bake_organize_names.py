@@ -34,6 +34,9 @@ def sort_objects(self):
 			bounds[obj] = get_bbox(obj)
 
 	print(f"Objects {len(objects)}x")
+	if not objects:
+		self.report({'ERROR_INVALID_INPUT'}, "No mesh objects selected")
+		return
 
 	# Get smallest side of any bounding box
 	min_side = min(bounds[objects[0]]['size'])
@@ -49,6 +52,7 @@ def sort_objects(self):
 
 	if 0 in (len(objects_low), len(objects_high)):
 		self.report({'ERROR_INVALID_INPUT'}, f"There are no {'low' if len(objects_low) == 0 else 'high'} poly objects selected")
+		return
 
 	print(f"Low {len(objects_low)}x, High {len(objects_high)}x")
 

@@ -50,8 +50,7 @@ def select_flipped(self):
 				if sync:
 					f.select_set(True)
 				else:
-					for l in f.loops:
-						utilities_uv.set_loop_selection(l, uv_layer, True)
+					utilities_uv.set_face_selection(f, True)
 
 	if not counter:
 		self.report({'INFO'}, 'Flipped faces not found')

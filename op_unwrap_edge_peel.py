@@ -3,7 +3,7 @@ import bmesh
 
 from . import utilities_ui
 from . import utilities_uv
-from . import op_rectify
+from .services.rectify_service import align_uv_rectify
 from . import settings
 
 
@@ -75,7 +75,7 @@ def unwrap_edges_pipe(self, context, padding):
 			return
 
 	# Extend loop selection
-	bpy.ops.mesh.loop_multi_select(ring=False)
+	bpy.ops.mesh.select_edge_loop_multi()
 	selected_edges = {edge for edge in bm.edges if edge.select}
 
 	if len(selected_edges) == 0:
@@ -101,68 +101,36 @@ def unwrap_edges_pipe(self, context, padding):
 	bpy.ops.mesh.select_all(action='DESELECT')
 	bpy.ops.uv.select_all(action='DESELECT')
 	for face in selected_faces:
-		face.select = True
-		for loop in face.loops:
-			utilities_uv.set_loop_selection(loop, uv_layers, True)
+		face.select_set(True)
+		utilities_uv.set_face_selection(face, True)
 
 	bpy.ops.uv.unwrap(method='ANGLE_BASED', margin=padding)
+	bmesh.update_edit_mesh(me)
 
-
-	# Rectify the unwrapped islands
-	islands = utilities_uv.getSelectionIslands(bm, uv_layers, extend_selection_to_islands=True, selected_faces=selected_faces)
+	# Rectify the quads of every unwrapped island
+	islands = [[f.index for f in island] for island in utilities_uv.getAllIslands(bm, uv_layers, faces=selected_faces)]
+	uv_name = me.uv_layers.active.name
+	face_indices = [f.index for f in selected_faces]
 
 	for island in islands:
-		unrectified_faces = set()
-		rectified_faces = set()
-		face_loops = {face : [loop for loop in face.loops] for face in island}
-		active = {bm.faces.active}
-		count = 3
+		bm = bmesh.from_edit_mesh(me)
+		bm.faces.ensure_lookup_table()
+		quads = [bm.faces[i] for i in island if len(bm.faces[i].verts) == 4]
+		if not quads:
+			continue
+		bpy.ops.mesh.select_all(action='DESELECT')
+		for face in quads:
+			face.select_set(True)
+		bm.faces.active = quads[0]
+		align_uv_rectify(bpy.context.active_object, bm, uv_name, keep_bounds=True)
 
-		# Repeat Rectify until the result is not self-overlapping; max 3 iterations
-		while count > 0:
-			if count == 3:
-				unrectified_faces = op_rectify.main(me, bm, uv_layers, island, face_loops, return_discarded_faces=True)
-				rectified_faces = island.difference(unrectified_faces)
-				for face in unrectified_faces:
-					face.select_set(False)
-			else:
-				for f in rectified_faces:
-					if f not in active:
-						bm.faces.active = f
-						active.add(f)
-						break
-				bpy.ops.mesh.select_all(action='DESELECT')
-				for face in rectified_faces:
-					face.select_set(True)
-					for loop in face.loops:
-						utilities_uv.set_loop_selection(loop, uv_layers, True)
-				bpy.ops.uv.unwrap(method='ANGLE_BASED', margin=padding)
-				op_rectify.main(me, bm, uv_layers, island, face_loops)
-
-			if not rectified_faces:
-				count = 0
-				continue
-			bpy.ops.uv.select_all(action='DESELECT')
-			bpy.ops.uv.select_overlap(extend=False)
-			for f in rectified_faces:
-				if utilities_uv.get_loop_selection(f.loops[0], uv_layers):
-					count -= 1
-				else:
-					count = 0
-				break
-
-		# Reproject ngons and triangular faces
-		if unrectified_faces:
-			bpy.ops.mesh.select_all(action='DESELECT')
-			for face in unrectified_faces:
-				face.select_set(True)
-				for loop in face.loops:
-					utilities_uv.set_loop_selection(loop, uv_layers, True)
-			bpy.ops.uv.unwrap(method='ANGLE_BASED', margin=padding)
-
+	bm = bmesh.from_edit_mesh(me)
+	bm.faces.ensure_lookup_table()
+	uv_layers = bm.loops.layers.uv.verify()
+	selected_faces = [bm.faces[i] for i in face_indices]
 
 	# Restore selection
 	for face in selected_faces:
 		face.select_set(True)
-		for loop in face.loops:
-			utilities_uv.set_loop_selection(loop, uv_layers, True)
+		utilities_uv.set_face_selection(face, True)
+	bmesh.update_edit_mesh(me)

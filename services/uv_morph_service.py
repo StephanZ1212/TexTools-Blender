@@ -110,13 +110,13 @@ def set_modifier_input(mod: bpy.types.NodesModifier, input_name: str, value) -> 
         return
 
     for item in ng.interface.items_tree:
-        if item.name == input_name and item.item_type == "SOCKET":
-            if item.identifier in mod.keys():
+        if item.item_type == "SOCKET" and item.in_out == "INPUT" and item.name == input_name:
+            inputs = getattr(getattr(mod, "properties", None), "inputs", None)
+            if inputs is not None:  # Blender 5.2+
+                getattr(inputs, item.identifier).value = value
+            else:
                 mod[item.identifier] = value
-                return
-
-    if input_name in mod.keys():
-        mod[input_name] = value
+            return
 
 
 def toggle_uv_morph_modifier(obj: bpy.types.Object) -> bool:
@@ -192,10 +192,13 @@ def execute_bake_process(
 
     bpy.ops.object.join_shapes()
 
+    # Wrap, Trim and the Wrap slider identify UV meshes by the shape keys "model" and "uv"
     if basis_obj.data.shape_keys:
         keys = basis_obj.data.shape_keys.key_blocks
-        keys[-1].name = "UV_Morph"
-        keys[-1].value = 0.0
+        keys[0].name = "model"
+        keys[-1].name = "uv"
+        keys[-1].value = 1.0
+        basis_obj.active_shape_key_index = len(keys) - 1
 
     bpy.ops.object.select_all(action="DESELECT")
     target_obj.select_set(True)

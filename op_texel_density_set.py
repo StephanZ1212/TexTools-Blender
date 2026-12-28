@@ -94,19 +94,12 @@ def set_texel_density(self, context, edit_mode, getmode, setmode, density, udim_
 		size = int(getmode)
 
 	if getmode != 'IMAGE' or (image and getmode == 'IMAGE'):
-		if is_sync:
-			bpy.context.scene.tool_settings.use_uv_select_sync = False
-			bpy.ops.uv.select_all(action='DESELECT')
-			for face in object_faces:
-				for loop in face.loops:
-					utilities_uv.set_loop_selection(loop, uv_layers, True)
-
 		# Collect groups of faces to scale together
 		if setmode == 'ISLAND':
 			if edit_mode:
 				group_faces = utilities_uv.getSelectionIslands(bm, uv_layers)
 			else:
-				group_faces = utilities_uv.getAllIslands(bm, uv_layers)
+				group_faces = utilities_uv.getAllIslands(bm, uv_layers, faces=list(bm.faces))
 		else:	
 			# setmode == 'ALL' Scale all faces together
 			if edit_mode:
@@ -181,8 +174,6 @@ def set_texel_density(self, context, edit_mode, getmode, setmode, density, udim_
 	bmesh.update_edit_mesh(me, loop_triangles=False)
 
 	# Workaround for selection not flushing properly from loops to EDGE Selection Mode, apparently since UV edge selection support was added to the UV space
-	bpy.ops.uv.select_mode(type='VERTEX')
-	bpy.context.scene.tool_settings.uv_select_mode = selection_mode
-
-	if is_sync:
-		bpy.context.scene.tool_settings.use_uv_select_sync = True
+	if not is_sync:
+		bpy.ops.uv.select_mode(type='VERTEX')
+		bpy.context.scene.tool_settings.uv_select_mode = selection_mode

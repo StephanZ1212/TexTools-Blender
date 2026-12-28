@@ -3,6 +3,7 @@ import bmesh
 from mathutils import Color
 
 from . import utilities_color
+from .settings import prefs
 
 
 class op(bpy.types.Operator):
@@ -37,49 +38,41 @@ class op(bpy.types.Operator):
 def select_color(self, context, index):
 	obj = bpy.context.active_object
 
-	if not obj.data.vertex_colors:
+	if obj.mode != 'OBJECT':
+		bpy.ops.object.mode_set(mode='OBJECT')
+
+	mesh = obj.data
+	attribute = mesh.color_attributes.active_color
+	if not attribute:
 		self.report({'ERROR_INVALID_INPUT'}, "Object has no vertex colors")
 		return
-	
-	if obj.mode != 'EDIT':
-		bpy.ops.object.mode_set(mode='EDIT')
 
-	bpy.ops.mesh.select_all(action='DESELECT')
-
-	bpy.ops.object.mode_set(mode="OBJECT")
-	colors = obj.data.vertex_colors.active.data
-	selected_polygons = list(filter(lambda p: p.select, obj.data.polygons))
-
-	target_color = utilities_color.get_color(index).copy()
-
-	# op_color_assign attempts to fix the gamma. So we need to do the same here
-	# so we can match what was assigned
+	color = utilities_color.get_color(index).copy()
+	# Colors are stored gamma corrected, either as linear (Color Assign) or as display values (Convert)
 	gamma = 2.2
-	target_color[0] = pow(target_color[0],1/gamma)
-	target_color[1] = pow(target_color[1],1/gamma)
-	target_color[2] = pow(target_color[2],1/gamma)
+	target_display = [pow(c, 1 / gamma) for c in color[:3]]
+	use_gamma = prefs().bool_color_id_vertex_color_gamma
+	target_linear = target_display if use_gamma else list(color[:3])
 
 	# Due the averaging color calculation we need to have a threshold.
 	# Depending on the colors this might need to be adjusted by the user
 	threshold = bpy.context.scene.texToolsSettings.vertex_color_threshold
 
-	r = g = b = 0
-	for p in obj.data.polygons:
-		r = g = b = 0
-		for i in p.loop_indices:
-			c = colors[i].color
-			r += c[0]
-			g += c[1]
-			b += c[2]
-		r /= p.loop_total
-		g /= p.loop_total
-		b /= p.loop_total
-		source_color = Color((r, g, b))
+	def matches(indices, key, target):
+		values = [getattr(attribute.data[i], key) for i in indices]
+		return all(abs(sum(v[c] for v in values) / len(values) - target[c]) < threshold for c in range(3))
 
-		if (abs(source_color.r - target_color.r) < threshold and
-			abs(source_color.g - target_color.g) < threshold and
-			abs(source_color.b - target_color.b) < threshold):
+	selected = []
+	for p in mesh.polygons:
+		indices = p.loop_indices if attribute.domain == 'CORNER' else p.vertices
+		selected.append(matches(indices, 'color', target_linear) or matches(indices, 'color_srgb', target_display))
 
-			p.select = True
-
-	bpy.ops.object.editmode_toggle()
+	bpy.ops.object.mode_set(mode='EDIT')
+	bpy.ops.mesh.select_mode(use_extend=False, use_expand=False, type='FACE')
+	bpy.ops.mesh.select_all(action='DESELECT')
+	bm = bmesh.from_edit_mesh(mesh)
+	for face, state in zip(bm.faces, selected):
+		if state:
+			face.select_set(True)
+	bm.select_flush_mode()
+	bmesh.update_edit_mesh(mesh)

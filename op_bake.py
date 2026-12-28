@@ -6,6 +6,7 @@ from . import utilities_ui
 from . import utilities_uv
 from . import settings
 from . import utilities_bake as ub
+from . import utilities_image
 
 from .settings import tt_settings, prefs
 
@@ -55,7 +56,8 @@ modes = {
     'diffuse': ub.BakeMode(type='DIFFUSE'),
     'environment': ub.BakeMode(type='ENVIRONMENT'),
     'transmission': ub.BakeMode(type='TRANSMISSION'),
-    'uv': ub.BakeMode(type='UV'),
+    # Cycles' own 'UV' bake type returns black images, so the coordinates are baked as emission
+    'uv': ub.BakeMode('TT_bake_uv', type='EMIT'),
     'emission': ub.BakeMode(type='EMIT'),
 }
 
@@ -109,15 +111,7 @@ class op(bpy.types.Operator):
                             if not slot.material.use_nodes:
                                 settings.bake_error = "Nodal materials needed"
                                 return False
-                            bsdf_node = None
-                            for n in slot.material.node_tree.nodes:
-                                if n.bl_idname == "ShaderNodeBsdfPrincipled":
-                                    bsdf_node = n
-                                elif n.bl_idname == "ShaderNodeGroup":
-                                    for ng in n.node_tree.nodes:
-                                        if ng.bl_idname == "ShaderNodeBsdfPrincipled":
-                                            bsdf_node = ng
-                            if not bsdf_node:
+                            if not ub.find_bsdf(slot.material)[1]:
                                 bool_alpha_ignore = prefs().bool_alpha_ignore
                                 bool_clean_transmission = prefs().bool_clean_transmission
                                 builtin_modes_material = {'diffuse', 'emission', 'roughness', 'glossiness',
@@ -133,31 +127,16 @@ class op(bpy.types.Operator):
                 settings.bake_error = ""
                 return True
 
-            def is_vc_ready(obj):
-                if len(obj.data.vertex_colors) > 7:
-                    settings.bake_error = "An empty VC layer needed"
-                    return False
-                settings.bake_error = ""
-                return True
-
             for bset in settings.sets:
                 if (len(bset.objects_high) + len(bset.objects_float)) == 0:
                     if not modes[bake_mode].material:
                         for obj in bset.objects_low:
                             if not is_bakeable(obj):
                                 return False
-                    if modes[bake_mode].setVColor:
-                        for obj in bset.objects_low:
-                            if not is_vc_ready(obj):
-                                return False
                 else:
                     if not modes[bake_mode].material:
                         for obj in (bset.objects_high + bset.objects_float):
                             if not is_bakeable(obj):
-                                return False
-                    if modes[bake_mode].setVColor:
-                        for obj in (bset.objects_high + bset.objects_float):
-                            if not is_vc_ready(obj):
                                 return False
 
         settings.bake_error = ""
@@ -169,7 +148,8 @@ class op(bpy.types.Operator):
         color_report = [False, ]
 
         if prefs().bool_clean_transmission:
-            modes['transmission'] = ub.BakeMode(type='ROUGHNESS', relink={'needed': True, 'b': 7, 'n': 15})
+            modes['transmission'] = ub.BakeMode(type='ROUGHNESS',
+                                              relink={'needed': True, 'b': ub.chs['rch'], 'n': ub.chs['tch']})
         else:
             modes['transmission'] = ub.BakeMode(type='TRANSMISSION')
 
@@ -203,7 +183,8 @@ class op(bpy.types.Operator):
             bpy.context.scene.cycles.use_denoising = False
 
         # Render sets
-        bake(
+        denoise_report = []
+        result = bake(
             self=self,
             mode=bake_mode,
             size=tt_settings().size,
@@ -213,8 +194,12 @@ class op(bpy.types.Operator):
             color_report=color_report,
             selected=selected_objects,
             active=active_object,
-            pre_selection_mode=pre_selection_mode
+            pre_selection_mode=pre_selection_mode,
+            denoise_report=denoise_report
         )
+        if result == {'CANCELLED'}:
+            ub.restore_bake_settings()
+            return result
 
         elapsed = round(time.perf_counter() - startTime, 2)
         if circular_report[0]:
@@ -231,12 +216,14 @@ class op(bpy.types.Operator):
                 self.report({'WARNING'}, f"{color_report[0]}. Baking finished in {elapsed}s.")
             else:
                 self.report({'INFO'}, f"Baking finished in {elapsed}s.")
+        if denoise_report:
+            self.report({'WARNING'}, denoise_report[0])
 
         return {'FINISHED'}
 
 
 def bake(self, mode, size, bake_force, sampling_scale, circular_report, color_report, selected, active,
-         pre_selection_mode):
+         pre_selection_mode, denoise_report):
     print(f"Bake '{mode}'")
 
     # Get the baking sets / pairs
@@ -259,7 +246,7 @@ def bake(self, mode, size, bake_force, sampling_scale, circular_report, color_re
         # Check for cage inconsistencies
         if len(bset.objects_cage) > 0 and (len(bset.objects_low) != len(bset.objects_cage)):
             self.report({'ERROR_INVALID_INPUT'},
-                        f"{len(bset.objects_cage)}x cage objects do not match {bset.objects_low}x low poly objects for '{obj.name}'")
+                        f"{len(bset.objects_cage)}x cage objects do not match {len(bset.objects_low)}x low poly objects in set '{bset.name}'")
             return {'CANCELLED'}
 
     # Disable edit mode
@@ -319,7 +306,7 @@ def bake(self, mode, size, bake_force, sampling_scale, circular_report, color_re
     def use_copied_mtls(obj):
         for i, mtl in enumerate(obj.data.materials):
             if mtl is not None:
-                if mtl not in copied_materials:
+                if mtl.name not in copied_materials:
                     mat_copied = mtl.copy()
                     obj.data.materials[i] = mat_copied
                     copied_materials[mtl.name] = mat_copied.name
@@ -445,43 +432,24 @@ def bake(self, mode, size, bake_force, sampling_scale, circular_report, color_re
 
                 elif bool_emission_strength_ignore and settings.bversion >= 2.91 and mode == 'emission':
                     for slot in obj.material_slots:
-                        if slot.material and slot.material.use_nodes:
-                            bsdf_node = None
-                            for n in slot.material.node_tree.nodes:
-                                if n.bl_idname == "ShaderNodeBsdfPrincipled":
-                                    bsdf_node = n
-                                elif n.bl_idname == "ShaderNodeGroup":
-                                    for ng in n.node_tree.nodes:
-                                        if ng.bl_idname == "ShaderNodeBsdfPrincipled":
-                                            bsdf_node = ng
-                            if bsdf_node:
-                                if slot.material not in EmissionIgnoredMaterials:
-                                    channel_ignore(modes['emission_strength'].relink['n'], slot.material)
-                                    EmissionIgnoredMaterials.append(slot.material)
-                                if (bool_alpha_ignore and mode != 'ao' and mode != 'diffuse') or mode == 'alpha':
-                                    if slot.material not in AlphaIgnoredMaterials:
-                                        channel_ignore(modes['alpha'].relink['n'], slot.material)
-                                        AlphaIgnoredMaterials.append(slot.material)
+                        if slot.material and ub.find_bsdf(slot.material)[1]:
+                            if slot.material not in EmissionIgnoredMaterials:
+                                channel_ignore(modes['emission_strength'].relink['n'], slot.material)
+                                EmissionIgnoredMaterials.append(slot.material)
+                            if (bool_alpha_ignore and mode != 'ao' and mode != 'diffuse') or mode == 'alpha':
+                                if slot.material not in AlphaIgnoredMaterials:
+                                    channel_ignore(modes['alpha'].relink['n'], slot.material)
+                                    AlphaIgnoredMaterials.append(slot.material)
                     if setup_bake_nodes:
                         setup_image_bake_node(obj, bakeReadyMaterials, image_name, previous_image_name, imagecopy_name)
 
                 else:
                     if (bool_alpha_ignore and mode != 'ao' and mode != 'diffuse') or mode == 'alpha':
                         for slot in obj.material_slots:
-                            if slot.material:
-                                if slot.material.use_nodes:
-                                    bsdf_node = None
-                                    for n in slot.material.node_tree.nodes:
-                                        if n.bl_idname == "ShaderNodeBsdfPrincipled":
-                                            bsdf_node = n
-                                        elif n.bl_idname == "ShaderNodeGroup":
-                                            for ng in n.node_tree.nodes:
-                                                if ng.bl_idname == "ShaderNodeBsdfPrincipled":
-                                                    bsdf_node = ng
-                                    if bsdf_node:
-                                        if slot.material not in AlphaIgnoredMaterials:
-                                            channel_ignore(modes['alpha'].relink['n'], slot.material)
-                                            AlphaIgnoredMaterials.append(slot.material)
+                            if slot.material and ub.find_bsdf(slot.material)[1]:
+                                if slot.material not in AlphaIgnoredMaterials:
+                                    channel_ignore(modes['alpha'].relink['n'], slot.material)
+                                    AlphaIgnoredMaterials.append(slot.material)
                     if setup_bake_nodes:
                         setup_image_bake_node(obj, bakeReadyMaterials, image_name, previous_image_name, imagecopy_name)
 
@@ -584,15 +552,6 @@ def bake(self, mode, size, bake_force, sampling_scale, circular_report, color_re
                 # 	# bpy.data.screens['UV Editing'].areas[1].spaces[0].image = image
                 # 	bpy.ops.object.mode_set(mode='OBJECT')
 
-                if is_clear and i == 0:
-                    # Set background image (CYCLES & BLENDER_EEVEE)
-                    # for area in bpy.context.screen.areas:
-                    # 	if area.ui_type == 'UV':
-                    # 		area.spaces[0].image = bpy.data.images[image_name]
-                    # Invert background if final invert of the baked image is needed
-                    if modes[mode].invert:
-                        bpy.ops.image.invert(invert_r=True, invert_g=True, invert_b=True, invert_a=False)
-
                 for obj_high in bset.objects_high:
                     obj_high.select_set(True)
 
@@ -609,13 +568,7 @@ def bake(self, mode, size, bake_force, sampling_scale, circular_report, color_re
 
             # Operations to be made only after the bake is -or the bakes are- finished
             if (not bake_force == "Single") or (bake_force == "Single" and s == len(sets) - 1):
-                if modes[mode].invert:
-                    bpy.ops.image.invert(invert_r=True, invert_g=True, invert_b=True, invert_a=False)
-                if render_width != size[0] or render_height != size[1]:
-                    bpy.data.images[image_name].scale(*size)
-
-                if modes[mode].composite:
-                    apply_composite(image_name, modes[mode].composite, tt_settings().bake_curvature_size)
+                finish_image(bpy.data.images[image_name], mode, size, denoise_report)
 
         # TODO: if autosave: image.save()
 
@@ -646,17 +599,18 @@ def bake(self, mode, size, bake_force, sampling_scale, circular_report, color_re
                     else:
                         obj.data.materials[i] = bpy.data.materials[mtlname]
 
-            if material_loaded:
-                if modes[mode].setVColor:
-                    vclsNames = [vcl.name for vcl in obj.data.vertex_colors]
-                    if 'TexTools_temp' in vclsNames:
-                        obj.data.vertex_colors.remove(obj.data.vertex_colors['TexTools_temp'])
+            if material_loaded and modes[mode].setVColor:
+                if 'TexTools_temp' in obj.data.color_attributes:
+                    obj.data.color_attributes.remove(obj.data.color_attributes['TexTools_temp'])
 
         for mtl in copied_materials.values():
             bpy.data.materials.remove(bpy.data.materials[mtl], do_unlink=True)
 
         if "TT_bake_node" in bpy.data.materials:
             bpy.data.materials.remove(bpy.data.materials["TT_bake_node"], do_unlink=True)
+
+        while ub.temp_node_groups:
+            bpy.data.node_groups.remove(ub.temp_node_groups.pop())
 
         if material_loaded:
             bpy.data.materials.remove(bpy.data.materials[material_loaded], do_unlink=True)
@@ -671,7 +625,7 @@ def bake(self, mode, size, bake_force, sampling_scale, circular_report, color_re
                         for node in tree.nodes:
                             if node.bl_idname == 'ShaderNodeTexImage':
                                 if node.image == bpy.data.images[images[1]]:
-                                    if material in copied_materials:
+                                    if material.name in copied_materials.values():
                                         circular_report[0] = True
                                     node.image = bpy.data.images[images[0]]
 
@@ -694,7 +648,7 @@ def bake(self, mode, size, bake_force, sampling_scale, circular_report, color_re
                         tree = material.node_tree
                         for node in tree.nodes:
                             if node.bl_idname == 'ShaderNodeTexImage':
-                                if node.image.name == images[0]:
+                                if node.image and node.image.name == images[0]:
                                     node.image = bpy.data.images[images[0]]
 
             # Always set proper name to the newly baked image (when all previous or temporary images have been removed)
@@ -705,78 +659,32 @@ def bake(self, mode, size, bake_force, sampling_scale, circular_report, color_re
         bpy.ops.object.select_all(action='DESELECT')
         for obj in selected:
             obj.select_set(True)
-        # Enter and exit Edit Mode to force set a real vertex colors layer as active
-        bpy.ops.object.mode_set(mode='EDIT')
-        bpy.ops.object.mode_set(mode='OBJECT')
         if active:
             bpy.context.view_layer.objects.active = active
             bpy.ops.object.mode_set(mode=pre_selection_mode)
 
 
-def apply_composite(image_name, scene_name, size):
-    image = bpy.data.images[image_name]
-    previous_scene = bpy.context.window.scene
-    # avoid Sun Position addon error
-    preWorldPropertiesNodesBool = previous_scene.world.use_nodes
+def finish_image(image, mode, size, denoise_report):
+    """Post process a baked image: invert, downscale, denoise and composite"""
+    if modes[mode].invert:
+        utilities_image.process_image(image, utilities_image.invert)
+    if tuple(image.size) != tuple(size):
+        utilities_image.process_image(image, size=size)
 
-    # Get Scene with compositing nodes
-    scene = None
-    if scene_name in bpy.data.scenes:
-        scene = bpy.data.scenes[scene_name]
-    else:
-        path = os.path.join(os.path.dirname(__file__), "resources/compositing.blend", "Scene")
-        bpy.ops.wm.append(filename=scene_name, directory=path, link=False, autoselect=False)
-        scene = bpy.data.scenes[scene_name]
+    denoiser = tt_settings().bake_denoiser
+    if denoiser != 'NONE' and mode not in utilities_image.NO_DENOISE_MODES:
+        if denoiser == 'OPTIX' and not utilities_image.optix_available():
+            denoise_report.append("OptiX is not available on this system, used OpenImageDenoise instead")
+            denoiser = 'OPENIMAGEDENOISE'
+        try:
+            utilities_image.process_image(image, lambda p: utilities_image.denoise_pixels(p, denoiser))
+        except RuntimeError as error:
+            denoise_report.append(f"Denoising failed: {error}")
 
-    if scene:
-        # Switch scene
-        bpy.context.window.scene = scene
-        bpy.context.window.scene.world.use_nodes = preWorldPropertiesNodesBool
-
-        # Setup composite nodes for Curvature
-        if "Image" in scene.node_tree.nodes:
-            scene.node_tree.nodes["Image"].image = image
-
-        if "Offset" in scene.node_tree.nodes:
-            scene.node_tree.nodes["Offset"].outputs[0].default_value = size
-
-        # Render image
-        bpy.ops.render.render(use_viewport=False)
-
-        # Get last images of viewer node and render result
-        image_viewer_node = get_last_item("Viewer Node", bpy.data.images)
-        image_render_result = get_last_item("Render Result", bpy.data.images)
-
-        # Copy pixels
-        image.pixels = image_viewer_node.pixels[:]
-        image.update()
-
-        if image_viewer_node:
-            bpy.data.images.remove(image_viewer_node)
-        if image_render_result:
-            bpy.data.images.remove(image_render_result)
-
-        # Restore scene & remove other scene
-        bpy.context.window.scene = previous_scene
-
-        # Delete compositing scene
-        bpy.data.scenes.remove(scene)
-
-
-def get_last_item(key_name, collection):
-    # bpy.data.images
-    # Get last image of a series, e.g. .001, .002, 003
-    keys = []
-    for item in collection:
-        if key_name in item.name:
-            keys.append(item.name)
-
-    print("Search for {}x : '{}'".format(len(keys), ", ".join(keys)))
-
-    if len(keys) > 0:
-        return collection[keys[-1]]
-
-    return None
+    if modes[mode].composite == 'curvature':
+        curvature_size = tt_settings().bake_curvature_size
+        flip_y = prefs().swizzle_y_coordinate == 'Y-'
+        utilities_image.process_image(image, lambda p: utilities_image.curvature(p, curvature_size, flip_y))
 
 
 def setup_image(color_report, mode, name, width, height, tiles, material_load=False):
@@ -784,6 +692,9 @@ def setup_image(color_report, mode, name, width, height, tiles, material_load=Fa
         bake_back_color = tt_settings().bake_back_color
     else:
         bake_back_color = modes[mode].color
+    if modes[mode].invert:
+        # The result gets inverted after the bake, pre-invert the background to keep its color
+        bake_back_color = (*(1.0 - c for c in bake_back_color[:3]), bake_back_color[3])
 
     def set_color_space(color_report, image):
         image.alpha_mode = 'NONE'
@@ -935,66 +846,47 @@ def setup_image_bake_node(obj, bakeReadyMaterials, image_name, previous_image_na
 
 
 def relink_nodes(mode, material):
-    if not material.use_nodes:
-        material.use_nodes = True
-    tree = material.node_tree
-    bsdf_node = None
-    for n in tree.nodes:
-        if n.bl_idname == "ShaderNodeBsdfPrincipled":
-            bsdf_node = n
-        elif n.bl_idname == "ShaderNodeGroup":
-            for ng in n.node_tree.nodes:
-                if ng.bl_idname == "ShaderNodeBsdfPrincipled":
-                    tree = n.node_tree
-                    bsdf_node = ng
+	"""Feed the input 'b' of the Principled BSDF with whatever drives its input 'n'"""
+	tree, bsdf_node = ub.find_bsdf(material, editable=True)
+	if not bsdf_node:
+		return
 
-    # set b, which is the base(original) socket index, and n, which is the new-values-source index for the base socket
-    b, n = modes[mode].relink['b'], modes[mode].relink['n']
+	base = bsdf_node.inputs[modes[mode].relink['b']]
+	source = bsdf_node.inputs[modes[mode].relink['n']]
+	source_socket = source.links[0].from_socket if source.is_linked else None
 
-    base_node = base_socket = None
-    if len(bsdf_node.inputs[b].links) != 0:
-        base_node = bsdf_node.inputs[b].links[0].from_node
-        base_socket = bsdf_node.inputs[b].links[0].from_socket.name
-    # base_value = (bsdf_node.inputs[b].default_value, )
-    # If the base value is a color, decompose its value, so it can be stored and recovered later,
-    # otherwise its value will change while the swap of sockets is committed
-    # if not isinstance(base_value[0], float):
-    # 	base_value = ((base_value[0][0], base_value[0][1], base_value[0][2], base_value[0][3]), )
-    # new_node = None
+	if not (source_socket and base.is_linked and base.links[0].from_socket == source_socket):
+		if base.is_linked:
+			tree.links.remove(base.links[0])
 
-    if len(bsdf_node.inputs[n].links) != 0:
-        new_node = bsdf_node.inputs[n].links[0].from_node
-        new_node_socket = bsdf_node.inputs[n].links[0].from_socket.name
-        if (new_node == base_node and new_node != None) and base_socket == new_node_socket:
-            pass
-        else:
-            bsdf_node.inputs[b].default_value = bsdf_node.inputs[n].default_value
-            tree.links.new(new_node.outputs[new_node_socket], bsdf_node.inputs[b])
-    else:
-        if base_node:
-            tree.links.remove(bsdf_node.inputs[b].links[0])
-        bsdf_node.inputs[b].default_value = bsdf_node.inputs[n].default_value
+		value = source.default_value
+		if hasattr(base.default_value, '__len__'):
+			base.default_value = tuple(value) if hasattr(value, '__len__') else (value, value, value, 1)
+		else:
+			base.default_value = value[0] if hasattr(value, '__len__') else value
+
+		if source_socket:
+			tree.links.new(source_socket, base)
+
+	# Other layers of the shader would contaminate the baked channel
+	for name in ('Coat Weight', 'Sheen Weight'):
+		layer = bsdf_node.inputs[name]
+		if layer.is_linked:
+			tree.links.remove(layer.links[0])
+		layer.default_value = 0.0
 
 
 def channel_ignore(channel, material):
-    if not material.use_nodes:
-        material.use_nodes = True
-    tree = material.node_tree
-    bsdf_node = None
-    for n in tree.nodes:
-        if n.bl_idname == "ShaderNodeBsdfPrincipled":
-            bsdf_node = n
-        elif n.bl_idname == "ShaderNodeGroup":
-            for ng in n.node_tree.nodes:
-                if ng.bl_idname == "ShaderNodeBsdfPrincipled":
-                    tree = n.node_tree
-                    bsdf_node = ng
+	tree, bsdf_node = ub.find_bsdf(material, editable=True)
+	if not bsdf_node:
+		return
 
-    if len(bsdf_node.inputs[channel].links) != 0:
-        tree.links.remove(bsdf_node.inputs[channel].links[0])
+	socket = bsdf_node.inputs[channel]
+	if socket.is_linked:
+		tree.links.remove(socket.links[0])
 
-    # So far, Channels whose effect on others is wanted to be ignored have to be set equal to 1.0
-    bsdf_node.inputs[channel].default_value = 1.0
+	# So far, Channels whose effect on others is wanted to be ignored have to be set equal to 1.0
+	socket.default_value = 1.0
 
 
 def setup_material_loaded(mode, name):
@@ -1020,6 +912,8 @@ def get_material(mode):
 
     # Find or load material
     name = modes[mode].material
+    if mode == 'uv':
+        return create_uv_material(name)
     path = os.path.join(os.path.dirname(__file__), "resources/materials.blend", "Material")
     if "bevel" in mode or "thickness" in mode:
         path = os.path.join(os.path.dirname(__file__), "resources/materials_2.80.blend", "Material")
@@ -1029,6 +923,19 @@ def get_material(mode):
         # print("Material not yet loaded: "+mode)
         bpy.ops.wm.append(filename=name, directory=path, link=False, autoselect=False)
 
+    return name
+
+
+def create_uv_material(name):
+    material = bpy.data.materials.get(name) or bpy.data.materials.new(name)
+    material.use_nodes = True
+    nodes = material.node_tree.nodes
+    nodes.clear()
+    node_uv = nodes.new('ShaderNodeUVMap')
+    node_emission = nodes.new('ShaderNodeEmission')
+    node_output = nodes.new('ShaderNodeOutputMaterial')
+    material.node_tree.links.new(node_uv.outputs['UV'], node_emission.inputs['Color'])
+    material.node_tree.links.new(node_emission.outputs['Emission'], node_output.inputs['Surface'])
     return name
 
 

@@ -49,10 +49,8 @@ class op(bpy.types.Operator):
 				bmeshes_refcount_safe.append(bm)
 				update_obj.append(obj)
 			else:
-				if sync:
-					corners = [luv for f in bm.faces if f.select for luv in f.loops]
-				else:
-					corners = [luv for f in bm.faces if f.select for luv in f.loops if utilities_uv.get_loop_selection(luv, uv_layer)]
+				corners = [luv for f in bm.faces if utilities_uv.is_face_visible(f) for luv in f.loops
+						   if utilities_uv.get_loop_selection(luv, uv_layer, bm=bm)]
 				if not corners:
 					continue
 				if align_mode == 'SELECTION':
@@ -121,7 +119,7 @@ def align_islands(groups, direction, general_bbox):
 			delta_y = general_bbox.min - bounds.min
 			delta = Vector((delta_x.x, delta_y.y))
 		else:
-			raise NotImplemented
+			raise NotImplementedError
 		if delta != Vector((0, 0)):
 			utilities_uv.translate_island(island, uv_layer, delta)
 
@@ -159,7 +157,7 @@ def align_corners(groups, direction, general_bbox):
 			elif direction == 'bottomright':
 				destination = Vector((general_bbox.max.x, general_bbox.min.y))
 			else:
-				raise NotImplemented
+				raise NotImplementedError
 
 			for luv in luvs:
 				luv[uv_layer].uv = destination
@@ -194,6 +192,6 @@ def recalc_general_bbox_from_align_mode(align_mode, direction, general_bbox):
 		elif direction in {'horizontal', 'vertical', 'center'}:
 			canvas = Vector((column + 0.5, row + 0.5))
 		else:
-			raise NotImplemented
+			raise NotImplementedError
 		general_bbox = bb(canvas, canvas, canvas)
 	return general_bbox

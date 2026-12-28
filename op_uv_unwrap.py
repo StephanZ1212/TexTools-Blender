@@ -26,12 +26,11 @@ class op(bpy.types.Operator):
 			return False
 		if not bpy.context.object.data.uv_layers:
 			return False
-		if bpy.context.scene.tool_settings.use_uv_select_sync:
-			return False
 		return True
 
 	def execute(self, context):
-		main(self, self.axis)
+		with utilities_uv.uv_unsynced():
+			main(self, self.axis)
 		return {'FINISHED'}
 
 
@@ -42,7 +41,8 @@ def main(self, axis):
 		bm = bmesh.from_edit_mesh(obj.data)
 		uv_layer = bm.loops.layers.uv.verify()
 		# selection_store
-		sel_states = [(utilities_uv.get_loop_selection(loop, uv_layer, bm=bm), utilities_uv.get_loop_edge_selection(loop, uv_layer)) for face in bm.faces for loop in face.loops]
+		sel_states = [(loop.uv_select_vert, loop.uv_select_edge) for face in bm.faces for loop in face.loops]
+		face_states = [face.uv_select for face in bm.faces]
 
 		# analyze if a full uv-island has been selected.
 		full_islands = []
@@ -90,7 +90,7 @@ def main(self, axis):
 
 				orient_uvs.append((x_min, x_max, y_min, y_max, x_min.uv.copy(), x_max.uv.copy(), y_min.uv.copy(), y_max.uv.copy()))
 
-		groups.append((bm, uv_layer, sel_states, full_islands, edge_seam, pin_state, uv_coords, orient_uvs))
+		groups.append((bm, uv_layer, (sel_states, face_states), full_islands, edge_seam, pin_state, uv_coords, orient_uvs))
 
 	# apply unwrap
 	bpy.ops.uv.select_all(action='SELECT')
@@ -196,13 +196,11 @@ def main(self, axis):
 			edge.seam = seam
 
 		# restore selection
-		luvs = (loop[uv_layer] for face in bm.faces for loop in face.loops)
-		for luv, sel_state in zip(luvs, sel_states):
-			try:
-				luv.select, luv.select_edge = sel_state
-			except AttributeError:
-				# Silently skip restoration if attributes are missing in 5.0+.
-				pass
+		sel_states, face_states = sel_states
+		for loop, sel_state in zip((l for f in bm.faces for l in f.loops), sel_states):
+			loop.uv_select_vert, loop.uv_select_edge = sel_state
+		for face, state in zip(bm.faces, face_states):
+			face.uv_select = state
 
 	for obj in selected_obj:
 		bmesh.update_edit_mesh(obj.data)

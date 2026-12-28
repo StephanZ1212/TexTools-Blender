@@ -47,12 +47,11 @@ def select_zero(self):
 				l3 = l.link_loop_prev[uv_layer].uv
 				area = mathutils.geometry.area_tri(l1, l2, l3)
 				thres = max((l1-l2).length, (l2-l3).length, (l1-l3).length)**2 * self.precision
-				if area < thres:
+				if area <= thres:
 					if sync:
 						f.select_set(True)
 					else:
-						for i in f.loops:
-							utilities_uv.set_loop_selection(i, uv_layer, True)
+						utilities_uv.set_face_selection(f, True)
 					counter += 1
 					break
 				elif len(f.loops) == 3:

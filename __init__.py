@@ -233,14 +233,14 @@ class Panel_Preferences(AddonPreferences):
         box.separator()
         col = box.column(align=True)
         col.prop(self, "bake_color_space_def", icon='IMAGE_ZDEPTH')
-        if self.bake_device == 'STANDARD':
+        if self.bake_color_space_def == 'STANDARD':
             col.label(text="Set sRGB as Color Space for all baked textures except for Normal maps.")
-        elif self.bake_device == 'PBR':
+        elif self.bake_color_space_def == 'PBR':
             col.label(
                 text="Set Linear as Color Space for all baked maps except for Diffuse/Base Color, SSS/Emission color, colored Transmission, Environment, Combined or any custom Mode.")
-        elif self.bake_device == 'ASTANDARD':
+        elif self.bake_color_space_def == 'ASTANDARD':
             col.label(text="Set ACES sRGB Texture as Color Space for all baked textures except for Normal maps.")
-        elif self.bake_device == 'APBR':
+        elif self.bake_color_space_def == 'APBR':
             col.label(
                 text="Set ACES Linear sRGB as Color Space for all baked maps except for Diffuse/Base Color, SSS/Emission color, colored Transmission, Environment, Combined or any custom Mode.")
 
@@ -311,7 +311,9 @@ class UV_OT_op_debug(Operator):
 
     def execute(self, context):
         bpy.app.debug = True  # Debug Vertex indexies
-        bpy.context.object.data.show_extra_indices = True
+        for area in context.screen.areas:
+            if area.type == 'VIEW_3D':
+                area.spaces[0].overlay.show_extra_indices = True
         bpy.app.debug_value = 1  # Set to Non '0
         return {'FINISHED'}
 
@@ -584,6 +586,14 @@ class TexToolsSettings(PropertyGroup):
         min=0.000,
         max=100.00
     )
+    bake_denoiser: EnumProperty(items=
+        [('NONE', 'Off', 'Do not denoise the baked images'),
+         ('OPENIMAGEDENOISE', 'OpenImageDenoise', 'Denoise baked images with Intel OpenImageDenoise'),
+         ('OPTIX', 'OptiX', 'Denoise baked images with the NVIDIA OptiX denoiser (requires an OptiX GPU)')],
+        name="Denoiser",
+        description="Denoiser applied to the baked images (skipped for ID, selection, UV and wireframe maps)",
+        default='NONE'
+    )
     bake_force: EnumProperty(items=
                              [('None', 'Normal', 'Use the default TexTools baking behaviour'),
                               ('Single', 'Single', 'Force a single texture bake across all selected Objects'),
@@ -851,7 +861,7 @@ class UI_PT_Panel_Units(Panel):
             row.operator(op_texel_checker_map_cleanup.op.bl_idname, text="", icon='TRASH')
             if context.active_object and 'TT_CM_Scale' in context.active_object:
                 row = col.row(align=True)
-                row.prop(context.active_object, "TT_CM_Scale", text="Tiling")
+                row.prop(context.active_object, '["TT_CM_Scale"]', text="Tiling")
 
 
 class UI_PT_Panel_Layout(Panel):
@@ -1090,6 +1100,7 @@ class UI_PT_Panel_Bake(Panel):
 
         col.label(text="AA:")
         col.label(text="CS:")
+        col.label(text="DN:")
         if preferences.bool_bake_back_color == 'CUSTOM':
             col.label(text="BG:")
 
@@ -1101,6 +1112,8 @@ class UI_PT_Panel_Bake(Panel):
 
         # Color Space selector
         col.prop(tt_settings(), "bake_color_space", text="", icon_value=icon_get("bake_color_space"))
+
+        col.prop(tt_settings(), "bake_denoiser", text="")
 
         # Background Color Picker
         if preferences.bool_bake_back_color == 'CUSTOM':
@@ -1145,11 +1158,8 @@ class UI_PT_Panel_Bake(Panel):
                     row.operator(op_texture_open.op.bl_idname, text="",
                                  icon_value=icon_get("op_texture_open")).name = image.name
                 else:
-                    if bpy.app.debug_value != 0:
-                        row.operator(op_texture_save.op.bl_idname, text="",
-                                     icon_value=icon_get("op_texture_save")).name = image.name
-                    else:
-                        pass
+                    row.operator(op_texture_save.op.bl_idname, text="",
+                                 icon_value=icon_get("op_texture_save")).name = image.name
 
                 row.operator(op_texture_remove.op.bl_idname, text="", icon='X').name = image.name
 
@@ -1714,9 +1724,6 @@ def register():
 
     # Register settings
     bpy.types.Scene.texToolsSettings = PointerProperty(type=TexToolsSettings)
-    bpy.types.Object.TT_CM_Scale = bpy.props.FloatProperty(name="Tiling",
-                                                           description="Checker Map scale for the Active Object",
-                                                           default=1, min=0.0001, max=1000)
 
     # GUI Utilities
     utilities_ui.register()
@@ -1833,11 +1840,6 @@ def unregister():
         except (AttributeError, ValueError):
             pass
 
-    try:
-        if hasattr(bpy.types.Object, 'TT_CM_Scale'):
-            del bpy.types.Object.TT_CM_Scale
-    except AttributeError:
-        pass
 
 
 if __name__ == "__main__":

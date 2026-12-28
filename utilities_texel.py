@@ -9,22 +9,20 @@ image_material_prefix = "TT_checker_"
 
 
 def get_object_texture_image(obj):
-	# Search in material & texture slots
-	for slot_mat in obj.material_slots:
-		if slot_mat.material:
+	# A Checker Map override replaces the materials, so it takes precedence
+	materials = []
+	for modifier in obj.modifiers:
+		if modifier.type == 'NODES' and modifier.name == 'TT-checker-override' and modifier.node_group:
+			for node in modifier.node_group.nodes:
+				if node.bl_idname == 'GeometryNodeSetMaterial':
+					materials.append(node.inputs['Material'].default_value)
+	materials += [slot.material for slot in obj.material_slots]
 
-			# Check for traditional texture slots in material
-			for slot_tex in slot_mat.material.texture_paint_slots:
-				if slot_tex and slot_tex.texture and hasattr(slot_tex.texture , 'image'):
-					return slot_tex.texture.image
-
-			# Check if material uses Nodes
-			if hasattr(slot_mat.material , 'node_tree'):
-				if slot_mat.material.node_tree:
-					for node in slot_mat.material.node_tree.nodes:
-						if type(node) is bpy.types.ShaderNodeTexImage:
-							if node.image:
-								return node.image
+	for material in materials:
+		if material and material.node_tree:
+			for node in material.node_tree.nodes:
+				if type(node) is bpy.types.ShaderNodeTexImage and node.image:
+					return node.image
 	return None
 
 
@@ -140,7 +138,7 @@ def get_tile_size(self, image, udim_tile):
 	purge = False
 	if tile_name not in bpy.data.images:
 		base_image_location = bpy.path.abspath(image.filepath)
-		base_tile = re.findall('\d{4}', base_image_location)[-1]
+		base_tile = re.findall(r'\d{4}', base_image_location)[-1]
 		image_location = base_image_location.replace(base_tile, str(udim_tile))
 		if not os.path.isfile(image_location):
 			self.report({'INFO'}, f"Missing tile image {tile_name}")

@@ -28,13 +28,12 @@ class op(bpy.types.Operator):
 			return False
 		if not bpy.context.active_object.data.uv_layers:
 			return False
-		if context.scene.tool_settings.use_uv_select_sync:
-			return False
 		return True
 
 
 	def execute(self, context):
-		utilities_uv.multi_object_loop(relax, self, context)	
+		with utilities_uv.uv_unsynced():
+			utilities_uv.multi_object_loop(relax, self, context)	
 		return {'FINISHED'}
 
 
@@ -114,7 +113,7 @@ def relax(self, context):
 
 	for face_index in copied_uvs:
 		for i, loop in enumerate(bm.faces[face_index].loops):
-			if utilities_uv.get_loop_selection(loop, uv_layers):
+			if utilities_uv.get_loop_selection(loop, uv_layers, bm=bm):
 				loop[uv_layers].uv = copied_uvs[face_index][i]
 
 	# Remove temporary mesh and restore selection mode altered by meshtex_create
